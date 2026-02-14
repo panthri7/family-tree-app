@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Family Tree (Simple)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; }
+    body { margin: 0; background: #f6f7fb; color:#111; }
+    header {
+      position: sticky; top: 0; z-index: 10;
+      display:flex; gap:12px; align-items:center; justify-content:space-between;
+      padding: 12px 14px; background: white; border-bottom: 1px solid #e6e7ee;
+    }
+    .left { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    .brand { font-weight: 700; }
+    button, input, select {
+      font: inherit;
+      border: 1px solid #d8d9e4;
+      background: white;
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    button { cursor: pointer; }
+    button.primary { background: #111; color: white; border-color:#111; }
+    button:disabled { opacity: .6; cursor: not-allowed; }
+    .wrap { display:grid; grid-template-columns: 360px 1fr; height: calc(100vh - 58px); }
+    aside {
+      background:white; border-right:1px solid #e6e7ee;
+      padding: 14px;
+      overflow:auto;
+    }
+    main { overflow:auto; position:relative; }
+    .hint { font-size: 12px; color:#555; line-height:1.35; }
+    .panelTitle { font-weight: 700; margin: 0 0 10px; }
+    .field { display:grid; gap:6px; margin: 10px 0; }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    .pill { font-size: 12px; padding: 4px 8px; border-radius: 999px; border:1px solid #ddd; background:#fafafa; }
+    .treeArea {
+      min-width: 1200px; min-height: 800px;
+      position:relative;
+      padding: 30px;
+    }
+    .node {
+      position:absolute;
+      width: 220px;
+      background: white;
+      border: 1px solid #dfe1ef;
+      border-radius: 16px;
+      padding: 10px 10px 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+      user-select:none;
+    }
+    .node.selected { outline: 3px solid rgba(0,0,0,0.2); }
+    .node .name { font-weight: 700; margin-bottom: 4px; }
+    .node .meta { font-size: 12px; color:#444; }
+    .node .small { font-size: 12px; color:#666; margin-top: 6px; display:flex; gap:6px; flex-wrap:wrap;}
+    .canvas { position:absolute; left:0; top:0; pointer-events:none; }
+    .toolbar { display:flex; gap:8px; flex-wrap:wrap; }
+    .hr { height:1px; background:#ececf4; margin: 12px 0; }
+    .list { display:grid; gap:8px; }
+    .mini {
+      padding: 8px; border-radius: 12px; border:1px solid #e6e7ee;
+      background:#fafbff;
+    }
+    .mini strong { display:block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="left">
+      <div class="brand">🌳 Family Tree</div>
+      <div class="toolbar">
+        <button class="primary" id="btnSave">Save</button>
+        <button id="btnExport">Export Excel</button>
+        <button id="btnCenter">Center View</button>
+      </div>
+      <span class="pill" id="status">Loading…</span>
+    </div>
+    <div class="hint">Offline • Saves to this laptop • Very simple</div>
+  </header>
+
+  <div class="wrap">
+    <aside>
+      <h3 class="panelTitle">Selected Person</h3>
+      <div class="hint">Click any box in the tree to edit.</div>
+
+      <div class="hr"></div>
+
+      <div id="noSelection" class="hint">No one selected yet.</div>
+
+      <div id="editor" style="display:none;">
+        <div class="field">
+          <label>Name</label>
+          <input id="name" placeholder="Full name" />
+        </div>
+
+        <div class="row">
+          <div class="field" style="flex:1;">
+            <label>Birth year</label>
+            <input id="birthYear" placeholder="e.g. 1948" inputmode="numeric" />
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Death year</label>
+            <input id="deathYear" placeholder="(optional)" inputmode="numeric" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Gender (optional)</label>
+          <select id="gender">
+            <option value="">—</option>
+            <option value="M">Male</option>
+            <option value="F">Female</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div class="hr"></div>
+
+        <h4 style="margin:0 0 8px;">Add Connections</h4>
+        <div class="row">
+          <button id="btnAddChild">➕ Add Child</button>
+          <button id="btnAddSpouse">➕ Add Spouse</button>
+        </div>
+
+        <div class="hr"></div>
+
+        <h4 style="margin:0 0 8px;">Family Links</h4>
+        <div class="list" id="links"></div>
+
+        <div class="hr"></div>
+
+        <button id="btnDelete">Delete Person</button>
+        <div class="hint" style="margin-top:8px;">
+          Tip: Use Save often.
+        </div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div class="treeArea" id="treeArea">
+        <canvas class="canvas" id="lines"></canvas>
+      </div>
+    </main>
+  </div>
+
+<script>
+  let tree = null;
+  let selectedId = null;
+
+  const statusEl = document.getElementById("status");
+  const treeArea = document.getElementById("treeArea");
+  const canvas = document.getElementById("lines");
+  const mainEl = document.getElementById("main");
+
+  const noSel = document.getElementById("noSelection");
+  const editor = document.getElementById("editor");
+
+  const nameEl = document.getElementById("name");
+  const birthEl = document.getElementById("birthYear");
+  const deathEl = document.getElementById("deathYear");
+  const genderEl = document.getElementById("gender");
+  const linksEl = document.getElementById("links");
+
+  const btnSave = document.getElementById("btnSave");
+  const btnExport = document.getElementById("btnExport");
+  const btnCenter = document.getElementById("btnCenter");
+  const btnAddChild = document.getElementById("btnAddChild");
+  const btnAddSpouse = document.getElementById("btnAddSpouse");
+  const btnDelete = document.getElementById("btnDelete");
+
+  const NODE_W = 220, NODE_H = 92;
+  const X_GAP = 40, Y_GAP = 80;
+
+  function setStatus(text) { statusEl.textContent = text; }
+  function uid() { return "p" + Math.random().toString(36).slice(2, 10); }
+  function getPerson(id) { return tree.people[id]; }
+
+  async function loadTree() {
+    const res = await fetch("/api/tree");
+    tree = await res.json();
+    setStatus("Loaded");
+  }
+
+  async function saveTree() {
+    setStatus("Saving…");
+    await fetch("/api/tree", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tree)
+    });
+    setStatus("Saved ✅");
+  }
+
+  function exportTree() {
+    window.location.href = "/api/export.xlsx";
+  }
+
+  function spousesOf(id) {
+    const p = getPerson(id);
+    return (p.spouseIds || []).filter(sid => tree.people[sid]);
+  }
+
+  function childrenOf(id) {
+    const p = getPerson(id);
+    return (p.childIds || []).filter(cid => tree.people[cid]);
+  }
+
+  // Build units from ROOT only (connected subtree)
+  function buildUnits(rootId) {
+    const visited = new Set();
+
+    function dfs(primaryId) {
+      if (!tree.people[primaryId]) return null;
+      if (visited.has(primaryId)) return null;
+      visited.add(primaryId);
+
+      const unit = {
+        primaryId,
+        spouseIds: spousesOf(primaryId),
+        children: []
+      };
+
+      for (const cid of childrenOf(primaryId)) {
+        const childUnit = dfs(cid);
+        if (childUnit) unit.children.push(childUnit);
+      }
+      return unit;
+    }
+    return dfs(rootId);
+  }
+
+  function measureUnit(unit) {
+    const peopleCount = 1 + unit.spouseIds.length;
+    const unitWidth = peopleCount * NODE_W + (peopleCount - 1) * 16;
+    if (!unit.children.length) return { width: unitWidth, height: NODE_H, childMeasures: [] };
+
+    const childMeasures = unit.children.map(measureUnit);
+    const childrenWidth = childMeasures.reduce((sum, m) => sum + m.width, 0) + (childMeasures.length - 1) * X_GAP;
+    const width = Math.max(unitWidth, childrenWidth);
+    const height = NODE_H + Y_GAP + Math.max(...childMeasures.map(m => m.height));
+    return { width, height, childMeasures };
+  }
+
+  function assignPositions(unit, x, y, measure) {
+    const people = [unit.primaryId, ...unit.spouseIds];
+    const unitRowWidth = people.length * NODE_W + (people.length - 1) * 16;
+    const unitX = x + (measure.width - unitRowWidth) / 2;
+
+    const positions = [];
+    let px = unitX;
+    for (const pid of people) {
+      positions.push({ id: pid, x: px, y });
+      px += NODE_W + 16;
+    }
+
+    let childX = x;
+    for (let i = 0; i < unit.children.length; i++) {
+      const child = unit.children[i];
+      const m = measure.childMeasures[i];
+      const childY = y + NODE_H + Y_GAP;
+      const childPos = assignPositions(child, childX, childY, m);
+      positions.push(...childPos);
+      childX += m.width + X_GAP;
+    }
+    return positions;
+  }
+
+  function layout() {
+    const unit = buildUnits(tree.rootId);
+    if (!unit) return [];
+    const m = measureUnit(unit);
+    return assignPositions(unit, 100, 40, m);
+  }
+
+  function clearTreeArea() {
+    [...treeArea.querySelectorAll(".node")].forEach(n => n.remove());
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    }[c]));
+  }
+
+  function render() {
+    clearTreeArea();
+
+    const positions = layout();
+    const posMap = new Map(positions.map(p => [p.id, p]));
+
+    const maxX = Math.max(...positions.map(p => p.x + NODE_W), 1200);
+    const maxY = Math.max(...positions.map(p => p.y + NODE_H), 800);
+    treeArea.style.minWidth = Math.max(maxX + 80, 1200) + "px";
+    treeArea.style.minHeight = Math.max(maxY + 80, 800) + "px";
+
+    canvas.width = treeArea.scrollWidth;
+    canvas.height = treeArea.scrollHeight;
+
+    // Nodes
+    for (const p of positions) {
+      const person = getPerson(p.id);
+      const el = document.createElement("div");
+      el.className = "node" + (p.id === selectedId ? " selected" : "");
+      el.style.left = p.x + "px";
+      el.style.top = p.y + "px";
+      el.dataset.id = p.id;
+
+      const years = [person.birthYear || "", person.deathYear ? ("– " + person.deathYear) : ""].join(" ").trim();
+
+      el.innerHTML = `
+        <div class="name">${escapeHtml(person.name || "(no name)")}</div>
+        <div class="meta">${escapeHtml(years || "")}</div>
+        <div class="small">
+          ${person.gender ? `<span class="pill">${escapeHtml(person.gender)}</span>` : ""}
+          ${p.id === tree.rootId ? `<span class="pill">ROOT</span>` : ""}
+        </div>
+      `;
+      el.addEventListener("click", () => select(p.id));
+      treeArea.appendChild(el);
+    }
+
+    // Lines
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(0,0,0,0.25)";
+
+    function centerTop(id) {
+      const a = posMap.get(id);
+      if (!a) return null;
+      return { x: a.x + NODE_W / 2, y: a.y };
+    }
+    function centerBottom(id) {
+      const a = posMap.get(id);
+      if (!a) return null;
+      return { x: a.x + NODE_W / 2, y: a.y + NODE_H };
+    }
+
+    // draw parent->child for rendered nodes only
+    for (const pid in tree.people) {
+      const person = tree.people[pid];
+      for (const cid of (person.childIds || [])) {
+        if (!tree.people[cid]) continue;
+        const from = centerBottom(pid);
+        const to = centerTop(cid);
+        if (!from || !to) continue;
+
+        const midY = (from.y + to.y) / 2;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(from.x, midY);
+        ctx.lineTo(to.x, midY);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+      }
+    }
+
+    updateEditor();
+  }
+
+  function select(id) {
+    selectedId = id;
+    render();
+  }
+
+  function miniCard(title, ids) {
+    const div = document.createElement("div");
+    div.className = "mini";
+    div.innerHTML = `<strong>${title}</strong>`;
+
+    if (!ids.length) {
+      const s = document.createElement("div");
+      s.className = "hint";
+      s.textContent = "—";
+      div.appendChild(s);
+      return div;
+    }
+
+    for (const id of ids) {
+      const p = getPerson(id);
+      const a = document.createElement("button");
+      a.style.marginTop = "6px";
+      a.textContent = p.name || id;
+      a.addEventListener("click", () => select(id));
+      div.appendChild(a);
+    }
+    return div;
+  }
+
+  function updateEditor() {
+    if (!selectedId || !tree.people[selectedId]) {
+      noSel.style.display = "block";
+      editor.style.display = "none";
+      return;
+    }
+    noSel.style.display = "none";
+    editor.style.display = "block";
+
+    const p = getPerson(selectedId);
+    nameEl.value = p.name || "";
+    birthEl.value = p.birthYear || "";
+    deathEl.value = p.deathYear || "";
+    genderEl.value = p.gender || "";
+
+    const spouses = spousesOf(selectedId);
+    const kids = childrenOf(selectedId);
+    const parents = (p.parentIds || []).filter(x => tree.people[x]);
+
+    linksEl.innerHTML = "";
+    linksEl.appendChild(miniCard("Parents", parents));
+    linksEl.appendChild(miniCard("Spouses", spouses));
+    linksEl.appendChild(miniCard("Children", kids));
+  }
+
+  function bindInputs() {
+    function commit() {
+      if (!selectedId) return;
+      const p = getPerson(selectedId);
+      p.name = nameEl.value.trim() || "(no name)";
+      p.birthYear = birthEl.value.trim();
+      p.deathYear = deathEl.value.trim();
+      p.gender = genderEl.value;
+      setStatus("Edited (not saved)");
+      render();
+    }
+    [nameEl, birthEl, deathEl, genderEl].forEach(el => el.addEventListener("input", commit));
+  }
+
+  // FIXED: Add Child links to both parents if there is exactly one spouse
+  function addChild() {
+    if (!selectedId) return;
+
+    const parentA = getPerson(selectedId);
+    const spouseIds = (parentA.spouseIds || []).filter(x => tree.people[x]);
+    const parentBId = spouseIds.length === 1 ? spouseIds[0] : null;
+
+    const id = uid();
+    tree.people[id] = {
+      id,
+      name: "New Child",
+      gender: "",
+      birthYear: "",
+      deathYear: "",
+      spouseIds: [],
+      childIds: [],
+      parentIds: parentBId ? [selectedId, parentBId] : [selectedId]
+    };
+
+    parentA.childIds = parentA.childIds || [];
+    parentA.childIds.push(id);
+
+    if (parentBId) {
+      const parentB = getPerson(parentBId);
+      parentB.childIds = parentB.childIds || [];
+      if (!parentB.childIds.includes(id)) parentB.childIds.push(id);
+    }
+
+    setStatus("Added child (not saved)");
+    select(id);
+    setTimeout(centerView, 50);
+  }
+
+  function addSpouse() {
+    if (!selectedId) return;
+    const a = getPerson(selectedId);
+
+    const id = uid();
+    tree.people[id] = {
+      id,
+      name: "New Spouse",
+      gender: "",
+      birthYear: "",
+      deathYear: "",
+      spouseIds: [selectedId],
+      childIds: [],
+      parentIds: []
+    };
+
+    a.spouseIds = a.spouseIds || [];
+    a.spouseIds.push(id);
+
+    setStatus("Added spouse (not saved)");
+    select(id);
+    setTimeout(centerView, 50);
+  }
+
+  function deletePerson() {
+    if (!selectedId) return;
+    const id = selectedId;
+    if (id === tree.rootId) {
+      alert("Can't delete the ROOT person. You can rename them.");
+      return;
+    }
+
+    for (const pid in tree.people) {
+      const p = tree.people[pid];
+      p.childIds = (p.childIds || []).filter(x => x !== id);
+      p.spouseIds = (p.spouseIds || []).filter(x => x !== id);
+      p.parentIds = (p.parentIds || []).filter(x => x !== id);
+    }
+
+    delete tree.people[id];
+    selectedId = tree.rootId;
+    setStatus("Deleted (not saved)");
+    render();
+    setTimeout(centerView, 50);
+  }
+
+  // FIXED: Center View uses scrollTo on main container
+  function centerView() {
+    const rootEl = [...treeArea.querySelectorAll(".node")].find(n => n.dataset.id === tree.rootId);
+    if (!rootEl) return;
+
+    const rootX = rootEl.offsetLeft;
+    const rootY = rootEl.offsetTop;
+
+    mainEl.scrollTo({
+      left: Math.max(0, rootX - (mainEl.clientWidth / 2) + (NODE_W / 2)),
+      top: Math.max(0, rootY - (mainEl.clientHeight / 4)),
+      behavior: "smooth"
+    });
+  }
+
+  (async function init() {
+    await loadTree();
+    bindInputs();
+
+    btnSave.addEventListener("click", saveTree);
+    btnExport.addEventListener("click", exportTree);
+    btnCenter.addEventListener("click", centerView);
+    btnAddChild.addEventListener("click", addChild);
+    btnAddSpouse.addEventListener("click", addSpouse);
+    btnDelete.addEventListener("click", deletePerson);
+
+    selectedId = tree.rootId;
+    render();
+    setTimeout(centerView, 200);
+  })();
+</script>
+</body>
+</html>
